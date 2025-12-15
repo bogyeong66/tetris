@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tetris Game</title>
+    <style>
+        /* =======================================
+           CSS (styles.css 역할)
+           ======================================= */
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            background-color: #333;
+            color: #fff;
+            font-family: sans-serif;
+        }
+
+        #game-container {
+            display: flex;
+            gap: 20px;
+            padding: 20px;
+            border: 5px solid #000;
+            background-color: #222;
+        }
+
+        #tetris-board {
+            display: grid;
+            /* 테트리스 표준 크기: 10칸 너비, 20칸 높이 */
+            grid-template-columns: repeat(10, 30px);
+            grid-template-rows: repeat(20, 30px);
+            border: 2px solid #555;
+            background-color: #000;
+        }
+
+        .cell {
+            width: 30px;
+            height: 30px;
+            box-sizing: border-box;
+            border: 1px solid #111;
+        }
+
+        /* 블록 색상 정의 */
+        .block-I { background-color: cyan; border-color: #00ffff; }
+        .block-O { background-color: yellow; border-color: #ffff00; }
+        .block-T { background-color: purple; border-color: #800080; }
+        .block-J { background-color: blue; border-color: #0000ff; }
+        .block-L { background-color: orange; border-color: #ffa500; }
+        .block-S { background-color: green; border-color: #008000; }
+        .block-Z { background-color: red; border-color: #ff0000; }
+
+        #info {
+            padding: 10px;
+            background-color: #111;
+            border: 2px solid #555;
+            width: 150px;
+            text-align: center;
+        }
+
+        #game-over {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.8);
+            color: white;
+            display: none; /* 초기에는 숨김 */
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            font-size: 2em;
+            z-index: 10;
+        }
+
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="tetris-board">
+            </div>
+        <div id="info">
+            <h2>테트리스</h2>
+            <p>점수: <span id="score">0</span></p>
+            <p>레벨: <span id="level">1</span></p>
+            <button onclick="startGame()">새 게임</button>
+        </div>
+    </div>
+    
+    <div id="game-over">
+        <p>게임 오버!</p>
+        <p>최종 점수: <span id="final-score">0</span></p>
+        <button onclick="window.location.reload()">다시 시작</button>
+    </div>
+
+    <script>
+        /* =======================================
+           JavaScript (main.js 역할)
+           ======================================= */
+
+        // --- 1. 환경 설정 ---
+        const ROWS = 20;
+        const COLS = 10;
+        const CELL_SIZE = 30; // 픽셀
+        const boardElement = document.getElementById('tetris-board');
+        const scoreElement = document.getElementById('score');
+        const levelElement = document.getElementById('level');
+        const gameOverElement = document.getElementById('game-over');
+        const finalScoreElement = document.getElementById('final-score');
+
+        let board = [];
+        let score = 0;
+        let level = 1;
+        let gameLoopId;
+        let dropInterval = 1000; // 블록이 자동으로 떨어지는 시간 (ms)
+        let lastDropTime = 0;
+
+        // --- 2. 테트로미노 정의 (모양, 회전, 색상 클래스) ---
+        // [모양], [색상 클래스]
+        const TETROMINOS = [
+            // I
+            {
+                shape: [
+                    [0, 0, 0, 0],
+                    [1, 1, 1, 1],
+                    [0, 0, 0, 0],
+                    [0, 0, 0, 0]
+                ],
+                colorClass: 'block-I',
+                id: 1
+            },
+            // O
+            {
+                shape: [
+                    [1, 1],
+                    [1, 1]
+                ],
+                colorClass: 'block-O',
+                id: 2
+            },
+            // T
+            {
+                shape: [
+                    [0, 1, 0],
+                    [1, 1, 1],
+                    [0, 0, 0]
+                ],
+                colorClass: 'block-T',
+                id: 3
+            },
+            // J
+            {
+                shape: [
+                    [1, 0, 0],
+                    [1, 1, 1],
+                    [0, 0, 0]
+                ],
+                colorClass: 'block-J',
+                id: 4
+            },
+            // L
+            {
+                shape: [
+                    [0, 0, 1],
+                    [1, 1, 1],
+                    [0, 0, 0]
+                ],
+                colorClass: 'block-L',
+                id: 5
+            },
+            // S
+            {
+                shape: [
+                    [0, 1, 1],
+                    [1, 1, 0],
+                    [0, 0, 0]
+                ],
+                colorClass: 'block-S',
+                id: 6
+            },
+            // Z
+            {
+                shape: [
+                    [1, 1, 0],
+                    [0, 1, 1],
+                    [0, 0, 0]
+                ],
+                colorClass: 'block-Z',
+                id: 7
+            }
+        ];
+
+        let currentPiece; // 현재 움직이는 블록 객체
+
+        // --- 3. 보드 및 UI 초기화 ---
+        function initBoard() {
+            board = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+            boardElement.innerHTML = ''; // 기존 셀 초기화
+
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    const cell = document.createElement('div');
+                    cell.classList.add('cell');
+                    cell.id = `cell-${r}-${c}`;
+                    boardElement.appendChild(cell);
+                }
+            }
+        }
+
+        // --- 4. 블록 관련 함수 ---
+
+        // 무작위로 새로운 블록을 생성하고 중앙 상단에 배치
+        function createNewPiece() {
+            const randomIndex = Math.floor(Math.random() * TETROMINOS.length);
+            const pieceData = TETROMINOS[randomIndex];
+
+            currentPiece = {
+                shape: pieceData.shape,
+                colorClass: pieceData.colorClass,
+                id: pieceData.id,
+                row: 0, // 시작 행
+                col: Math.floor(COLS / 2) - Math.floor(pieceData.shape[0].length / 2) // 중앙 시작 열
+            };
+
+            // 생성 시 충돌 검사 (게임 오버 조건)
+            if (isCollision(currentPiece.row, currentPiece.col, currentPiece.shape)) {
+                gameOver();
+                return false;
+            }
+            return true;
+        }
+
+        // 특정 위치와 모양에서 충돌이 발생하는지 확인
+        function isCollision(testRow, testCol, testShape) {
+            for (let r = 0; r < testShape.length; r++) {
+                for (let c = 0; c < testShape[r].length; c++) {
+                    if (testShape[r][c] !== 0) { // 블록의 일부인 경우
+                        const boardRow = testRow + r;
+                        const boardCol = testCol + c;
+
+                        // 1. 보드 경계 확인
+                        if (boardCol < 0 || boardCol >= COLS || boardRow >= ROWS) {
+                            return true; // 벽 또는 바닥과 충돌
+                        }
+                        
+                        // 2. 다른 블록과의 충돌 확인
+                        if (boardRow >= 0 && board[boardRow][boardCol] !== 0) {
+                            return true; // 이미 고정된 블록과 충돌
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        // 블록을 움직이는 주요 로직
+        function movePiece(dRow, dCol) {
+            const newRow = currentPiece.row + dRow;
+            const newCol = currentPiece.col + dCol;
+
+            if (!isCollision(newRow, newCol, currentPiece.shape)) {
+                // 충돌이 없으면 위치 업데이트
+                currentPiece.row = newRow;
+                currentPiece.col = newCol;
+                return true;
+            }
+            return false;
+        }
+        
+        // 블록 회전 로직
+        function rotatePiece() {
+            const shape = currentPiece.shape;
+            const N = shape.length;
+            const newShape = Array.from({ length: N }, () => Array(N).fill(0));
+
+            // 90도 시계 방향 회전 (행렬 변환)
+            for (let r = 0; r < N; r++) {
+                for (let c = 0; c < N; c++) {
+                    newShape[c][N - 1 - r] = shape[r][c];
+                }
+            }
+
+            // 회전 후 충돌 검사 (간단한 Wall Kick 무시)
+            if (!isCollision(currentPiece.row, currentPiece.col, newShape)) {
+                currentPiece.shape = newShape;
+            }
+        }
+
+        // 블록을 보드에 고정 (병합)
+        function solidifyPiece() {
+            const { shape, row, col, id } = currentPiece;
+            for (let r = 0; r < shape.length; r++) {
+                for (let c = 0; c < shape[r].length; c++) {
+                    if (shape[r][c] !== 0) {
+                        const boardRow = row + r;
+                        const boardCol = col + c;
+                        // 보드 상단 밖의 블록은 무시하지만, 일반적으로 게임 오버에서 처리됨
+                        if (boardRow >= 0 && boardRow < ROWS) {
+                            board[boardRow][boardCol] = id;
+                        }
+                    }
+                }
+            }
+            checkLines(); // 고정 후 라인 제거 검사
+            createNewPiece(); // 새 블록 생성
+        }
+        
+        // --- 5. 줄 제거 및 점수 계산 ---
+        function checkLines() {
+            let linesCleared = 0;
+            for (let r = ROWS - 1; r >= 0; r--) {
+                // 해당 줄이 0을 포함하지 않으면 (즉, 꽉 차있으면)
+                if (board[r].every(cellId => cellId !== 0)) {
+                    linesCleared++;
+                    // 해당 줄을 제거하고 그 위의 모든 줄을 한 칸씩 내립니다.
+                    for (let rr = r; rr > 0; rr--) {
+                        board[rr] = [...board[rr - 1]]; // 위 줄 복사
+                    }
+                    board[0].fill(0); // 가장 윗줄은 빈 줄로 만듭니다.
+                    r++; // 현재 줄이 새로운 내용으로 채워졌으므로 다시 검사합니다.
+                }
+            }
+            
+            if (linesCleared > 0) {
+                // 점수 계산 (단순화된 방식)
+                const scoreTable = [0, 100, 300, 500, 800]; // 0, 1, 2, 3, 4줄 제거 점수
+                score += scoreTable[linesCleared] * level;
+                scoreElement.textContent = score;
+                
+                // 레벨 업데이트 (예: 10줄마다 레벨업)
+                const totalLinesCleared = Math.floor(score / 1000); // 임시 레벨 로직
+                const newLevel = Math.max(1, Math.floor(totalLinesCleared / 10) + 1);
+                if (newLevel > level) {
+                    level = newLevel;
+                    levelElement.textContent = level;
+                    // 난이도 증가: 레벨이 오르면 낙하 속도 증가 (최소 100ms)
+                    dropInterval = Math.max(100, 1000 - (level - 1) * 75);
+                }
+            }
+        }
+
+        // --- 6. 화면 그리기 (렌더링) ---
+        function draw() {
+            // 1. 보드에 고정된 블록을 그립니다.
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    const cell = document.getElementById(`cell-${r}-${c}`);
+                    // 모든 색상 클래스를 제거합니다.
+                    cell.className = 'cell';
+                    
+                    const blockId = board[r][c];
+                    if (blockId !== 0) {
+                        const pieceData = TETROMINOS.find(t => t.id === blockId);
+                        cell.classList.add(pieceData.colorClass);
+                    }
+                }
+            }
+
+            // 2. 현재 움직이는 블록을 그립니다.
+            if (currentPiece) {
+                const { shape, row, col, colorClass } = currentPiece;
+                for (let r = 0; r < shape.length; r++) {
+                    for (let c = 0; c < shape[r].length; c++) {
+                        if (shape[r][c] !== 0) {
+                            const boardRow = row + r;
+                            const boardCol = col + c;
+
+                            // 보드 경계 내에 있을 때만 그립니다.
+                            if (boardRow >= 0 && boardRow < ROWS && boardCol >= 0 && boardCol < COLS) {
+                                const cell = document.getElementById(`cell-${boardRow}-${boardCol}`);
+                                // 현재 블록의 색상을 추가합니다.
+                                cell.classList.add(colorClass);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- 7. 게임 루프 ---
+        function gameLoop(timestamp) {
+            // 블록 자동 낙하 처리
+            if (timestamp - lastDropTime > dropInterval) {
+                if (!movePiece(1, 0)) { // 한 칸 아래로 이동 시도
+                    // 이동 실패 시 (바닥이나 다른 블록에 닿음)
+                    solidifyPiece(); // 블록 고정
+                }
+                lastDropTime = timestamp;
+            }
+
+            draw(); // 화면 업데이트
+            
+            // 게임이 오버되지 않았으면 계속 루프 실행
+            if (gameLoopId !== null) {
+                gameLoopId = requestAnimationFrame(gameLoop);
+            }
+        }
+
+        // --- 8. 입력 처리 ---
+        document.addEventListener('keydown', (e) => {
+            if (!currentPiece || gameLoopId === null) return; // 게임 중이 아니면 무시
+
+            switch (e.key) {
+                case 'ArrowLeft':
+                    movePiece(0, -1); // 왼쪽 이동
+                    break;
+                case 'ArrowRight':
+                    movePiece(0, 1); // 오른쪽 이동
+                    break;
+                case 'ArrowDown':
+                    // 한 칸 아래로 이동 (소프트 드롭)
+                    if (!movePiece(1, 0)) {
+                         solidifyPiece();
+                    }
+                    lastDropTime = performance.now(); // 낙하 시간 초기화
+                    break;
+                case 'ArrowUp':
+                case 'x':
+                    rotatePiece(); // 회전
+                    break;
+                case ' ': // 스페이스바 (하드 드롭)
+                    while (movePiece(1, 0)) {
+                        // 충돌할 때까지 계속 아래로 이동
+                    }
+                    solidifyPiece();
+                    lastDropTime = performance.now();
+                    break;
+            }
+            draw(); // 조작 후 즉시 화면 업데이트
+        });
+
+        // --- 9. 게임 제어 ---
+        function startGame() {
+            // 기존 루프가 실행 중이면 중지합니다.
+            if (gameLoopId) {
+                cancelAnimationFrame(gameLoopId);
+            }
+            
+            gameOverElement.style.display = 'none'; // 게임 오버 화면 숨기기
+            
+            score = 0;
+            level = 1;
+            dropInterval = 1000;
+            scoreElement.textContent = score;
+            levelElement.textContent = level;
+
+            initBoard(); // 보드 초기화 및 DOM 생성
+            
+            // 첫 블록 생성 및 게임 시작
+            if (createNewPiece()) {
+                gameLoopId = requestAnimationFrame(gameLoop);
+            }
+        }
+
+        function gameOver() {
+            if (gameLoopId) {
+                cancelAnimationFrame(gameLoopId);
+                gameLoopId = null; // 루프 중지 상태 명확히 표시
+            }
+            finalScoreElement.textContent = score;
+            gameOverElement.style.display = 'flex'; // 게임 오버 화면 표시
+        }
+        
+        // 페이지 로드 시 바로 시작 버튼을 누를 수 있도록 준비만 합니다.
+        // startGame();
+        
+    </script>
+</body>
+</html>
